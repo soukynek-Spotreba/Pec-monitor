@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sledování Tunelové Pece v3.1 - Firebase Fix</title>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --success: #22c55e;
+            --danger: #ef4444;
+            --oven-bg: #1e293b;
+            --product-size: 90px;
+        }
+        body { font-family: 'Segoe UI', sans-serif; background: #f1f5f9; margin: 0; padding: 15px; }
+        .controls { 
+            background: white; padding: 20px; border-radius: 12px; 
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); margin-bottom: 20px;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;
+        }
+        .controls h3 { grid-column: 1 / -1; margin: 0; font-size: 1.2rem; }
+        input, button { padding: 12px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 15px; }
+        button { background: var(--primary); color: white; border: none; font-weight: bold; cursor: pointer; }
+        .section-title { font-weight: bold; margin: 20px 0 10px; text-transform: uppercase; color: #64748b; font-size: 0.8rem; }
+        .oven-lane { position: relative; background: var(--oven-bg); border-radius: 12px; height: 210px; border: 4px solid #0f172a; overflow: hidden; }
+        .buffer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 12px; background: #e2e8f0; padding: 15px; border-radius: 12px; min-height: 120px; }
+.item { 
+    position: relative; /* <--- TOTO JE KLÍČOVÉ pro delete-btn */
+    width: var(--product-size); 
+    height: var(--product-size); 
+    background: white; 
+    border-radius: 8px; 
+    border: 2px solid #94a3b8; 
+    display: flex; 
+    flex-direction: column; 
+    justify-content: center; 
+    align-items: center; 
+    font-size: 11px; 
+    text-align: center; 
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1); 
+}
+
+.timer {
+    font-size: 11px;
+    background: #475569; /* Tmavě šedá */
+    color: #f8fafc;      /* Skoro bílá */
+    padding: 2px 6px;
+    border-radius: 4px;
+    margin-top: 5px;     /* Mezera nad odpočtem */
+    font-weight: bold;
+    display: inline-block; /* Aby šířka odpovídala textu */
+}
+
+.delete-btn {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 18px;
+    height: 18px;
+    background: rgba(239, 68, 68, 0.2); /* Jemná červená */
+    color: #ef4444;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: bold;
+    transition: background 0.2s;
+}
+.delete-btn:hover {
+    background: #ef4444;
+    color: white;
+}
+
+        .item.moving { position: absolute; left: 0; will-change: transform; transition: transform 0.1s linear; border-color: var(--primary); }
+        .item.ok { background: var(--success); color: white; border-color: #166534; }
+        .item.nok { background: var(--danger); color: white; border-color: #991b1b; }
+        .item b { font-size: 13px; display: block; margin-bottom: 2px; }
+        .btn-zone { display: flex; gap: 4px; margin-top: 5px; }
+        .btn-zone button { padding: 4px 8px; font-size: 10px; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+
+    <h3 style="grid-column: 1 / -1; margin-bottom: 10px;">Vložit produkt</h3>
+    
+    <div style="display: flex; flex-direction: column;">
+        <span style="font-size: 11px; color: #64748b; margin-left: 5px;">Výrobní příkaz/Průvodka:</span>
+        <input type="text" id="pXY" placeholder="1234/56">
+    </div>
+
+    <div style="display: flex; flex-direction: column;">
+        <span style="font-size: 11px; color: #64748b; margin-left: 5px;">Rozměr (mm):</span>
+        <input type="text" id="pSize" placeholder="50x50x15">
+    </div>
+    
+    <div style="display: flex; flex-direction: column;">
+        <span style="font-size: 11px; color: #64748b; margin-left: 5px;">Termín expedice:</span>
+        <input type="date" id="pDate">
+    </div>
+
+    <div style="display: flex; flex-direction: column; justify-content: flex-end;">
+        <button onclick="saveProduct()">VLOŽIT DO PECE</button>
+    </div>
+</div>
+
+    <div class="section-title">Pec (Plynulý průchod)</div>
+    <div class="oven-lane" id="ovenLane"></div>
+
+    <div class="section-title">Buffer / Kontrola</div>
+    <div class="buffer-grid" id="bufferGrid"></div>
+
+    <script>
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyD_C0Yw2Z209LakkLih52aH_M4RRx1ci1w",
+  authDomain: "pec-monitor.firebaseapp.com",
+  databaseURL: "https://pec-monitor-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "pec-monitor",
+  storageBucket: "pec-monitor.firebasestorage.app",
+  messagingSenderId: "999852223203",
+  appId: "1:999852223203:web:fb2b76f407c3d36347f3d6"
+};
+
+// Initialize Firebase
+// ----------------------------
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+
+        const CONFIG = {
+            OVEN_MS: 1 * 60 * 1000, 
+            OK_DISPLAY_MS: 30 * 1000,
+            PRODUCT_SIZE: 90
+        };
+
+        let products = [];
+        let laneSwitch = 0;
+
+        // NAČÍTÁNÍ DAT V REÁLNÉM ČASE
+        db.ref('products').on('value', (snapshot) => {
+            const data = snapshot.val();
+            const ovenLane = document.getElementById('ovenLane');
+            
+            if (data) {
+                // Převod objektu z Firebase na pole a uložení do proměnné products
+                products = Object.keys(data).map(key => ({ id: key, ...data[key] }));
+                
+                // Určení další dráhy na základě posledního vloženého produktu
+                const lastInOven = products.filter(p => p.status === 'IN_OVEN').pop();
+                if (lastInOven) {
+                    laneSwitch = lastInOven.lane === 0 ? 1 : 0;
+                }
+            } else {
+                products = [];
+                laneSwitch = 0;
+            }
+        });
+
+        function saveProduct() {
+            const xy = document.getElementById('pXY').value;
+            const size = document.getElementById('pSize').value;
+            const date = document.getElementById('pDate').value || new Date().toLocaleDateString();
+
+            if(!xy || !size) return alert("Doplňte údaje!");
+
+            const newProduct = {
+                xy: xy,
+                size: size,
+                date: date,
+                entryTime: Date.now(),
+                status: 'IN_OVEN',
+                errorCode: '',
+                finishTime: 0,
+                lane: laneSwitch
+            };
+
+            db.ref('products').push(newProduct);
+
+            document.getElementById('pXY').value = "";
+            document.getElementById('pSize').value = "";
+            // Dráha se přepne automaticky po přijetí dat z Firebase
+        }
+
+// ÚPLNÁ NÁHRADA FUNKCE DELETE
+window.deleteProduct = function(id) {
+    // Okamžitá kontrola v konzoli
+    console.log("Kliknuto na smazání ID:", id);
+    
+    if (window.confirm("Opravdu smazat tento produkt?")) {
+        firebase.database().ref('products/' + id).remove()
+            .then(function() {
+                console.log("Smazání z databáze úspěšné");
+            })
+            .catch(function(error) {
+                alert("Chyba při mazání: " + error.message);
+            });
+    }
+    return false;
+};
+
+function setStatus(id, status) {
+    // Najdeme produkt v lokálním poli, abychom o něm měli info
+    const p = products.find(x => x.id === id);
+    if (!p) return; // Pokud už v seznamu není, nic neděláme
+
+    if (status === 'NOK') {
+        const code = prompt("Kód vady (2-3 znaky):");
+        if (!code) return; // Pokud operátor zruší prompt, nic se nemění
+        
+        // Zápis pro NOK:
+        db.ref(`products/${id}`).update({ 
+            status: 'NOK', 
+            errorCode: code, 
+            finishTime: 0 // Zastaví odpočet pro zmizení (archivaci)
+        });
+    } else {
+        // Zápis pro OK:
+        db.ref(`products/${id}`).update({ 
+            status: 'OK', 
+            errorCode: '', // Vymaže kód vady, pokud tam byl z dřívějška
+            finishTime: Date.now() // Spustí 30s odpočet do volání archiveAndCleanup
+        });
+    }
+}
+
+function updateUI() {
+            const now = Date.now();
+            const ovenLane = document.getElementById('ovenLane');
+            const bufferGrid = document.getElementById('bufferGrid');
+
+            // 1. Odstranění prvků, které už v datech nejsou
+            const existingDOMItems = document.querySelectorAll('.item');
+            existingDOMItems.forEach(domEl => {
+                if (!products.find(p => p.id === domEl.id)) domEl.remove();
+            });
+
+            // 2. Vykreslení/Aktualizace produktů
+            products.forEach(p => {
+                let el = document.getElementById(p.id);
+
+                if (!el) {
+                    el = document.createElement('div');
+                    el.id = p.id;
+                    el.className = 'item';
+                    ovenLane.appendChild(el);
+                }
+
+                // --- VÝPOČET ODPOČTU ---
+                let timerHtml = '';
+                if (p.status === 'IN_OVEN') {
+                    const remainingMs = Math.max(0, CONFIG.OVEN_MS - (now - p.entryTime));
+                    const mins = Math.floor(remainingMs / 60000);
+                    const secs = Math.floor((remainingMs % 60000) / 1000);
+                    // Přidáme stylový odpočet
+                    timerHtml = `<div class="timer">${mins}:${secs.toString().padStart(2, '0')}</div>`;
+                }
+
+el.innerHTML = `
+    <div class="delete-btn" onclick="event.stopPropagation(); window.deleteProduct('${p.id}'); return false;">×</div>
+    
+    <b>${p.xy}</b>
+    <span>${p.size}</span>
+
+                    <div style="font-size:9px">${p.errorCode ? 'VADA: '+p.errorCode : p.date}</div>
+
+                    ${timerHtml}
+                    
+                    ${(p.status !== 'IN_OVEN') ? `
+                        <div class="btn-zone">
+                            ${p.status !== 'OK' ? `<button onclick="setStatus('${p.id}', 'OK')">OK</button>` : ''}
+                            ${p.status !== 'NOK' ? `<button onclick="setStatus('${p.id}', 'NOK')">NOK</button>` : ''}
+                        </div>
+                    ` : ''}
+                `;
+
+                if (p.status === 'IN_OVEN') {
+                    const elapsed = now - p.entryTime;
+                    if (elapsed >= CONFIG.OVEN_MS) {
+                        db.ref(`products/${p.id}`).update({ status: 'WAIT' });
+                    } else {
+                        if (el.parentNode !== ovenLane) ovenLane.appendChild(el);
+                        el.classList.add('moving');
+                        const progress = elapsed / CONFIG.OVEN_MS;
+                        const yPos = p.lane === 0 ? 10 : 110;
+                        el.style.top = yPos + "px";
+                        const availablePath = ovenLane.offsetWidth - CONFIG.PRODUCT_SIZE - 8;
+                        el.style.transform = `translateX(${availablePath * progress}px)`;
+                    }
+                } else {
+                    // Buffer / Kontrola
+                    if (el.parentNode !== bufferGrid) bufferGrid.appendChild(el);
+                    el.classList.remove('moving');
+                    el.style.transform = 'none';
+                    el.style.top = 'auto';
+
+                    if (p.status === 'OK') {
+                        el.classList.add('ok');
+                        el.classList.remove('nok');
+                        
+                        if (p.finishTime && (now - p.finishTime > CONFIG.OK_DISPLAY_MS)) {
+                            archiveAndCleanup(p); 
+                        }
+                    } else if (p.status === 'NOK') {
+                        el.classList.add('nok');
+                    }
+                }
+            });
+
+            // 3. Řazení bufferu
+            const itemsInBuffer = Array.from(bufferGrid.children);
+            if (itemsInBuffer.length > 1) {
+                itemsInBuffer.sort((a, b) => {
+                    const prodA = products.find(p => p.id === a.id);
+                    const prodB = products.find(p => p.id === b.id);
+                    if (!prodA || !prodB) return 0;
+                    return prodA.xy.localeCompare(prodB.xy, undefined, {numeric: true});
+                });
+                itemsInBuffer.forEach(item => bufferGrid.appendChild(item));
+            }
+
+            requestAnimationFrame(updateUI);
+        }
+
+function archiveAndCleanup(product) {
+    // 1. Zkopíruje produkt do složky 'history' a přidá mu čas archivace
+    db.ref('history').push({ 
+        ...product, 
+        archivedAt: Date.now() 
+    });
+
+    // 2. Smaže produkt z hlavní složky 'products' (zmizí z monitoru)
+    db.ref(`products/${product.id}`).remove();
+    
+    // 3. Kontrola limitu: Stáhne si celou historii a smaže vše nad 100 kusů
+    db.ref('history').once('value', (snapshot) => {
+        const count = snapshot.numChildren();
+        if (count > 100) {
+            let i = 0;
+            // Prochází historii od nejstaršího po nejnovější
+            snapshot.forEach((child) => {
+                if (i < count - 100) {
+                    // Smaže přebytečný starý záznam
+                    db.ref('history/' + child.key).remove();
+                }
+                i++;
+            });
+        }
+    });
+}
+
+// TADY JE TA CHYBA - TENTO ŘÁDEK CHYBĚL:
+requestAnimationFrame(updateUI);
+
+    </script>
+</body>
+</html>
